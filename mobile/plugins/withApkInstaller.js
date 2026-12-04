@@ -81,13 +81,13 @@ const withApkInstaller = (config) => {
         source = beforeBuildTypes + buildTypes;
       }
     }
-    if (!source.includes('output.outputFileName = "FaithStream Cam.apk"')) {
+    if (!source.includes('output.outputFileName = "FaithStream.Cam.apk"')) {
       source += `
 
 android.applicationVariants.all { variant ->
     variant.outputs.all { output ->
         if (variant.buildType.name == "release") {
-            output.outputFileName = "FaithStream Cam.apk"
+            output.outputFileName = "FaithStream.Cam.apk"
         }
     }
 }

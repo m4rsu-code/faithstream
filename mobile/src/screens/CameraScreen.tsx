@@ -13,6 +13,7 @@ import {
   View,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
+import { useKeepAwake } from 'expo-keep-awake';
 import BrandHeader from '../components/BrandHeader';
 import CameraPreview from '../components/CameraPreview';
 import ConnectionForm from '../components/ConnectionForm';
@@ -20,6 +21,13 @@ import FullscreenCamera from '../components/FullscreenCamera';
 import PairingQrScanner, { type ScannedPairing } from '../components/PairingQrScanner';
 import { useStudioCamera } from '../hooks/useStudioCamera';
 import { colors } from '../theme/colors';
+
+const KEEP_AWAKE_PHASES = ['requesting-permission', 'connecting', 'waiting-for-studio', 'connected', 'publishing', 'reconnecting'];
+
+function ActiveCameraKeepAwake() {
+  useKeepAwake('faithstream-cam-active-connection', { suppressDeactivateWarnings: true });
+  return null;
+}
 
 export default function CameraScreen() {
   const [address, setAddress] = useState('');
@@ -31,6 +39,7 @@ export default function CameraScreen() {
   const scrollRef = useRef<ScrollView | null>(null);
   const codeInputRef = useRef<TextInput | null>(null);
   const { camera, connect, disconnect, flipCamera, phase, status, stream, phoneMicrophoneEnabled, togglePhoneMicrophone } = useStudioCamera();
+  const keepScreenAwake = KEEP_AWAKE_PHASES.includes(phase);
 
   const connectWithLoading = (targetAddress: string | string[], pairingCode: string) => {
     connectionStartedAt.current = Date.now();
@@ -61,21 +70,25 @@ export default function CameraScreen() {
   };
 
   if (stream && cameraFullscreen) {
-    return <FullscreenCamera
-      camera={camera}
-      onBackToSetup={() => setCameraFullscreen(false)}
-      onDisconnect={disconnect}
-      onFlip={() => void flipCamera()}
-      microphoneAvailable={!!stream?.getAudioTracks().length}
-      microphoneEnabled={phoneMicrophoneEnabled}
-      onToggleMicrophone={togglePhoneMicrophone}
-      status={status}
-      stream={stream}
-    />;
+    return <>
+      {keepScreenAwake && <ActiveCameraKeepAwake />}
+      <FullscreenCamera
+        camera={camera}
+        onBackToSetup={() => setCameraFullscreen(false)}
+        onDisconnect={disconnect}
+        onFlip={() => void flipCamera()}
+        microphoneAvailable={!!stream?.getAudioTracks().length}
+        microphoneEnabled={phoneMicrophoneEnabled}
+        onToggleMicrophone={togglePhoneMicrophone}
+        status={status}
+        stream={stream}
+      />
+    </>;
   }
 
   return (
     <View style={styles.safe}>
+      {keepScreenAwake && <ActiveCameraKeepAwake />}
       <StatusBar style="light" />
       <KeyboardAvoidingView style={styles.keyboardArea} behavior={Platform.OS === 'ios' ? 'padding' : 'height'} keyboardVerticalOffset={Platform.OS === 'ios' ? 8 : 0}>
         <ScrollView

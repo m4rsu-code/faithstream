@@ -1,5 +1,6 @@
 import { StatusBar } from 'expo-status-bar';
 import { Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import Constants from 'expo-constants';
 import { RTCView, type MediaStream } from 'react-native-webrtc';
 import type { CameraFacing } from '../hooks/useStudioCamera';
 import { colors } from '../theme/colors';
@@ -18,6 +19,7 @@ type Props = {
 
 export default function FullscreenCamera({ camera, onBackToSetup, onDisconnect, onFlip, microphoneAvailable, microphoneEnabled, onToggleMicrophone, status, stream }: Props) {
   const connected = status.startsWith('On air') || status.startsWith('Connected');
+  const appVersion = Constants.expoConfig?.version ?? Constants.nativeAppVersion;
 
   return (
     <View style={styles.root}>
@@ -45,6 +47,7 @@ export default function FullscreenCamera({ camera, onBackToSetup, onDisconnect, 
             <Text style={styles.controlText}>Disconnect</Text>
           </TouchableOpacity>
         </View>
+        {!!appVersion && <Text style={styles.version}>v{appVersion}</Text>}
       </View>
     </View>
   );
@@ -60,6 +63,7 @@ const styles = StyleSheet.create({
   // Landscape navigation bars can move to the right edge, so inset that side too.
   bottomBar: { position: 'absolute', bottom: Platform.OS === 'android' ? 76 : 44, left: Platform.OS === 'android' ? 56 : 12, right: Platform.OS === 'android' ? 56 : 12, alignItems: 'center', gap: 12 },
   rotateHint: { color: colors.text, fontSize: 12, textAlign: 'center', backgroundColor: '#07111dcc', borderRadius: 20, paddingHorizontal: 12, paddingVertical: 8 },
+  version: { color: '#ffffff99', fontSize: 10, fontWeight: '600' },
   actions: { width: '100%', flexDirection: 'row', justifyContent: 'center', gap: 10 },
   control: { backgroundColor: '#07111de8', borderWidth: 1, borderColor: '#ffffff35', paddingHorizontal: 16, paddingVertical: 12, borderRadius: 24 },
   controlText: { color: colors.text, fontSize: 14, fontWeight: '700' },
