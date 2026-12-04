@@ -73,6 +73,7 @@ contextBridge.exposeInMainWorld('faithstreamWindow', {
   close: () => ipcRenderer.invoke('window:close'),
   setAuthenticatedMode: (authenticated: boolean) => ipcRenderer.invoke('window:set-authenticated-mode', authenticated),
   checkForAppUpdates: () => ipcRenderer.invoke('app:update:check') as Promise<boolean>,
+  downloadAppUpdate: () => ipcRenderer.invoke('app:update:download') as Promise<boolean>,
   installAppUpdate: () => ipcRenderer.invoke('app:update:install') as Promise<boolean>,
   getAppUpdateStatus: () => ipcRenderer.invoke('app:update:status') as Promise<import('./shared/updateContracts').UpdateStatusEvent>,
   onAppUpdateStatus: (callback: (event: import('./shared/updateContracts').UpdateStatusEvent) => void) => {

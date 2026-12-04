@@ -1,15 +1,21 @@
-# FaithStream Studio updates
+# FaithStream Studio Windows installer and updates
 
-The Windows app now checks a Squirrel.Windows update feed. The update button is beside the FaithStream Studio name in the title bar. It checks for updates, downloads available releases in the background, and offers **Restart to update** when the download is ready.
+`npm run make` creates the Windows setup wizard in `out/installer`. It asks where to install FaithStream Studio and creates Start menu and desktop shortcuts. It uses the FaithStream Studio application icon.
 
-## Configure the release feed
+## Build a first installer
 
-1. Copy `.env.example` to `.env` in the `desktop` folder.
-2. Set `FAITHSTREAM_UPDATE_FEED_URL` to the HTTPS folder that will host the Windows update files. Do not include `/RELEASES` at the end. For example: `https://downloads.example.com/faithstreamstudio/win32/x64`.
-3. Build the installer with `npm run make` from `desktop`.
-4. Publish the generated `RELEASES` file and the matching full `.nupkg` from `out/make/squirrel.windows/x64` together in that folder. Keep the prior package files available if the generated `RELEASES` references them.
-5. Install the newly built installer once on existing computers. The updater cannot be used by copies installed before the updater was included.
+1. Copy `.env.example` to `.env` in this folder and set `VITE_FAITHSTREAM_API_URL` to the backend address users can reach.
+2. Run `npm run make` from the `desktop` folder.
+3. Give users `out/installer/FaithStream Studio Setup <version>.exe`.
 
-For each release, increase `version` in `package.json`, rebuild, and publish the new Squirrel `RELEASES` and `.nupkg` files to the same feed. The installer (`Setup.exe`) is for first-time installs; installed copies receive future versions through the in-app button.
+## Publish in-app updates through GitHub
 
-The feed URL is embedded at build time. `.env` is ignored by Git; configure the same value on whichever computer or build service creates the production installer. The updater currently targets packaged Windows builds. Development runs show the button but do not download updates.
+The updater checks the public GitHub Releases for `m4rsu-code/faithstream`. No update URL or GitHub token is embedded in the app. `npm run make` creates the setup installer, its blockmap, and `latest.yml` in `out/installer`.
+
+For each update, increase `version` in `package.json`, run `npm run make`, then create a **published release** (not a draft or prerelease) and attach the three generated files: the versioned setup `.exe`, its `.exe.blockmap`, and `latest.yml`. The app checks GitHub when it starts and once per hour. If an update exists, **Download update** appears; clicking it starts the download, then **Restart to update** installs it.
+
+Keep the generated filenames unchanged when attaching the files. The updater's GitHub provider normalizes spaces in asset URLs, so the installer builder now uses the hyphenated `FaithStream-Studio-Setup-<version>.exe` name and matching blockmap.
+
+## Existing Squirrel installations
+
+This installer replaces the previous Squirrel installer. Existing Squirrel installations cannot be silently converted by the new NSIS installer or updater. For the first NSIS release, ask users with an older installation to uninstall it and then run the new setup wizard. Their FaithStream Studio user data is kept by default. Future NSIS releases can update through GitHub Releases.

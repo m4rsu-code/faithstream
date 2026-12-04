@@ -131,29 +131,70 @@ const Header: React.FC<HeaderProps> = ({
   }, []);
 
   useEffect(() => {
-    const updateHasStartedDownloading = updateStatus.status === 'downloading';
-    const updateWasAlreadyAnnounced = ['available', 'downloading'].includes(lastNotifiedUpdateStatus.current);
-    if ((updateStatus.status === 'available' || updateHasStartedDownloading) && !updateWasAlreadyAnnounced) {
-      window.dispatchEvent(new CustomEvent('faithstream:notification', { detail: {
-        id: `studio-update-${Date.now()}`,
-        title: 'FaithStream Studio update available',
-        message: 'A new update is downloading. The Update button beside the logo will let you install it when it is ready.',
-        createdAt: Date.now(),
-        read: false,
-        kind: 'info',
-      } }));
-    }
+    if (lastNotifiedUpdateStatus.current === updateStatus.status) return;
+    const notices: Partial<Record<UpdateStatusEvent['status'], { title: string; message: string; kind: 'info' | 'error' }>> = {
+      checking: { title: 'Checking for updates', message: 'FaithStream Studio is checking GitHub for a newer release.', kind: 'info' },
+      available: { title: 'FaithStream Studio update available', message: 'A new update is ready. Click Download update beside the logo.', kind: 'info' },
+      downloading: { title: 'Downloading FaithStream Studio update', message: 'The update is downloading. You can continue using Studio.', kind: 'info' },
+      downloaded: { title: 'Update ready to install', message: 'Restart FaithStream Studio to finish installing the update.', kind: 'info' },
+      'not-available': { title: 'FaithStream Studio is up to date', message: 'No newer published release was found.', kind: 'info' },
+      error: { title: 'FaithStream Studio update failed', message: updateStatus.message || 'The update could not be completed. Click to retry.', kind: 'error' },
+    };
+    const notice = notices[updateStatus.status];
+    if (notice) window.dispatchEvent(new CustomEvent('faithstream:notification', { detail: {
+      id: `studio-update-${updateStatus.status}-${Date.now()}`,
+      title: notice.title,
+      message: notice.message,
+      createdAt: Date.now(),
+      read: false,
+      kind: notice.kind,
+    } }));
     lastNotifiedUpdateStatus.current = updateStatus.status;
-  }, [updateStatus.status]);
+  }, [updateStatus.status, updateStatus.message]);
 
   const updateButtonLabel = updateStatus.status === 'available'
-    ? 'Update available'
-    : updateStatus.status === 'downloading'
-      ? 'Downloading…'
-      : 'Install update';
-  const showUpdateButton = ['available', 'downloading', 'downloaded'].includes(updateStatus.status);
-  const handleUpdateButton = () => {
-    if (updateStatus.status === 'downloaded') void window.faithstreamWindow?.installAppUpdate();
+    ? 'Download update'
+    : updateStatus.status === 'checking'
+      ? 'Checking…'
+      : updateStatus.status === 'downloading'
+        ? `Downloading ${Math.round(updateStatus.progress ?? 0)}%`
+        : updateStatus.status === 'downloaded'
+          ? 'Restart to update'
+          : updateStatus.status === 'error'
+            ? 'Retry update check'
+            : 'Check for updates';
+  const showUpdateButton = Boolean(window.faithstreamWindow);
+  const updateButtonBusy = updateStatus.status === 'checking' || updateStatus.status === 'downloading';
+  const handleUpdateButton = async () => {
+    const updater = window.faithstreamWindow;
+    if (!updater) return;
+    if (updateButtonBusy) return;
+    try {
+      if (updateStatus.status === 'available') {
+        const started = await updater.downloadAppUpdate();
+        if (!started) setUpdateStatus(await updater.getAppUpdateStatus());
+      } else if (updateStatus.status === 'downloaded') {
+        const started = await updater.installAppUpdate();
+        if (!started) setUpdateStatus(await updater.getAppUpdateStatus());
+      } else {
+        const started = await updater.checkForAppUpdates();
+        const latest = await updater.getAppUpdateStatus();
+        setUpdateStatus(latest);
+        if (!started && latest.status === 'not-configured') {
+          window.dispatchEvent(new CustomEvent('faithstream:notification', { detail: {
+            id: `studio-update-not-configured-${Date.now()}`,
+            title: 'Desktop updates are not configured',
+            message: latest.message || 'This installation is not connected to the GitHub release feed.',
+            createdAt: Date.now(),
+            read: false,
+            kind: 'error',
+          } }));
+        }
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'The update action could not be completed.';
+      setUpdateStatus({ status: 'error', message });
+    }
   };
 
   useEffect(() => {
@@ -308,11 +349,12 @@ const Header: React.FC<HeaderProps> = ({
           </span>
           {showUpdateButton && <button
             type="button"
-            onClick={handleUpdateButton}
-            disabled={updateStatus.status !== 'downloaded'}
+            onClick={() => void handleUpdateButton()}
+            disabled={updateButtonBusy}
             title={updateStatus.message || 'FaithStream Studio update'}
             aria-label={updateButtonLabel}
-            className={`ml-2 inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border px-2 text-[11px] font-semibold transition disabled:cursor-wait disabled:opacity-90 ${updateStatus.status === 'downloaded' ? 'border-brand/60 bg-brand text-navy hover:bg-brand/90' : 'border-brand/35 bg-brand/10 text-brand'}`}
+            style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+            className={`ml-2 inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border px-2 text-[11px] font-semibold transition disabled:cursor-wait disabled:opacity-90 ${updateStatus.status === 'downloaded' || updateStatus.status === 'available' ? 'border-brand/60 bg-brand text-navy hover:bg-brand/90' : 'border-brand/35 bg-brand/10 text-brand'}`}
           >
             {updateStatus.status === 'downloaded' ? <Download size={12} /> : <RefreshCw size={12} className={updateStatus.status === 'checking' || updateStatus.status === 'downloading' ? 'animate-spin' : ''} />}
             <span>{updateButtonLabel}</span>

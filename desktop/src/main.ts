@@ -1,4 +1,5 @@
-import { app, autoUpdater, BrowserWindow, desktopCapturer, dialog, ipcMain, Menu, protocol, safeStorage, screen, session, shell } from 'electron';
+import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, Menu, protocol, safeStorage, screen, session, shell } from 'electron';
+import { autoUpdater } from 'electron-updater';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createReadStream, createWriteStream, existsSync, watch as watchDirectory, type FSWatcher } from 'node:fs';
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
@@ -7,7 +8,6 @@ import path from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createHash, randomInt, randomUUID } from 'node:crypto';
-import started from 'electron-squirrel-startup';
 import type { ApiRequestBody, ApiRequestPayload, ApiResponsePayload } from './shared/apiContracts';
 import type { RecordingStatusEvent, StreamStatus } from './shared/streamContracts';
 import type { UpdateStatusEvent } from './shared/updateContracts';
@@ -91,14 +91,18 @@ const sendBackgroundLibraryChanged = () => {
   if (authWindow && !authWindow.isDestroyed()) authWindow.webContents.send('presentation:backgrounds:changed');
 };
 
-const sendUpdateStatus = (status: UpdateStatusEvent['status'], message?: string) => {
-  updateStatus = { status, ...(message ? { message } : {}) };
+const sendUpdateStatus = (status: UpdateStatusEvent['status'], message?: string, progress?: number) => {
+  updateStatus = {
+    status,
+    ...(message ? { message } : {}),
+    ...(typeof progress === 'number' && Number.isFinite(progress) ? { progress: Math.max(0, Math.min(100, progress)) } : {}),
+  };
   if (authWindow && !authWindow.isDestroyed()) authWindow.webContents.send('app:update-status', updateStatus);
 };
 
 const checkForAppUpdates = () => {
   if (!isUpdateFeedConfigured) {
-    sendUpdateStatus('not-configured', 'Updates will be available after the release feed is configured.');
+    sendUpdateStatus('not-configured', 'This build is not connected to GitHub Releases for updates.');
     return false;
   }
   if (!app.isPackaged || process.platform !== 'win32') {
@@ -109,7 +113,10 @@ const checkForAppUpdates = () => {
   try {
     updateCheckInProgress = true;
     sendUpdateStatus('checking', 'Checking for updates…');
-    autoUpdater.checkForUpdates();
+    void autoUpdater.checkForUpdates().catch((error: unknown) => {
+      updateCheckInProgress = false;
+      sendUpdateStatus('error', error instanceof Error ? error.message : 'Could not check for updates.');
+    });
     return true;
   } catch (error) {
     updateCheckInProgress = false;
@@ -118,7 +125,20 @@ const checkForAppUpdates = () => {
   }
 };
 
-const isUpdateFeedConfigured = typeof __FAITHSTREAM_UPDATE_FEED_URL__ !== 'undefined' && Boolean(__FAITHSTREAM_UPDATE_FEED_URL__.trim());
+const downloadAppUpdate = async () => {
+  if (updateStatus.status !== 'available') return false;
+  try {
+    sendUpdateStatus('downloading', 'Downloading the FaithStream Studio update…');
+    await autoUpdater.downloadUpdate();
+    return true;
+  } catch (error) {
+    updateCheckInProgress = false;
+    sendUpdateStatus('error', error instanceof Error ? error.message : 'Could not download the update.');
+    return false;
+  }
+};
+
+const isUpdateFeedConfigured = app.isPackaged && process.platform === 'win32' && existsSync(path.join(process.resourcesPath, 'app-update.yml'));
 
 const processBackgroundThumbnailQueue = () => {
   while (backgroundThumbnailWorkers < 2 && backgroundThumbnailQueue.length) {
@@ -1001,11 +1021,6 @@ app.on('web-contents-created', (_event, contents) => {
   contents.on('will-redirect', (event, nextUrl) => { if (!isAppUrl(nextUrl)) event.preventDefault(); });
 });
 
-// Handle creating/removing shortcuts on Windows when installing/uninstalling.
-if (started) {
-  app.quit();
-}
-
 const createWindow = () => {
   const mainWindow = new BrowserWindow({
     width: 1024,
@@ -1078,17 +1093,15 @@ const createWindow = () => {
 };
 
 app.whenReady().then(() => {
-  // Squirrel starts the app with an install/update argument to register shortcuts.
-  // Do not create the Studio window during that installer hook.
-  if (started) return;
-
   if (app.isPackaged && process.platform === 'win32' && isUpdateFeedConfigured) {
-    autoUpdater.setFeedURL({ url: __FAITHSTREAM_UPDATE_FEED_URL__.trim().replace(/\/$/, '') });
+    autoUpdater.autoDownload = false;
+    autoUpdater.autoInstallOnAppQuit = false;
+    autoUpdater.allowPrerelease = false;
     autoUpdater.on('checking-for-update', () => sendUpdateStatus('checking', 'Checking for updates…'));
-    // Electron's built-in Windows updater downloads in the background but does
-    // not expose a download-progress event. The downloaded event signals when
-    // the installer is ready to run.
-    autoUpdater.on('update-available', () => sendUpdateStatus('downloading', 'A new FaithStream Studio update is downloading. The install button will appear when it is ready.'));
+    autoUpdater.on('update-available', () => {
+      updateCheckInProgress = false;
+      sendUpdateStatus('available', 'A new update is available. Click Download update when you are ready.');
+    });
     autoUpdater.on('update-not-available', () => {
       updateCheckInProgress = false;
       sendUpdateStatus('not-available', 'You’re using the latest version.');
@@ -1096,6 +1109,10 @@ app.whenReady().then(() => {
     autoUpdater.on('update-downloaded', () => {
       updateCheckInProgress = false;
       sendUpdateStatus('downloaded', 'The update is ready. Restart FaithStream Studio to install it.');
+    });
+    autoUpdater.on('download-progress', (progress) => {
+      const percent = Math.round(progress.percent);
+      sendUpdateStatus('downloading', `Downloading the FaithStream Studio update… ${percent}%`, percent);
     });
     autoUpdater.on('error', (error) => {
       updateCheckInProgress = false;
@@ -1158,6 +1175,7 @@ app.whenReady().then(() => {
   });
   ipcMain.handle('app:update:status', (event) => isTrustedMainSender(event) ? updateStatus : { status: 'error', message: 'Open FaithStream Studio to check for updates.' });
   ipcMain.handle('app:update:check', (event) => isTrustedMainSender(event) ? checkForAppUpdates() : false);
+  ipcMain.handle('app:update:download', (event) => isTrustedMainSender(event) ? downloadAppUpdate() : false);
   ipcMain.handle('app:update:install', (event) => {
     if (!isTrustedMainSender(event) || updateStatus.status !== 'downloaded') return false;
     setTimeout(() => autoUpdater.quitAndInstall(), 100);
@@ -1614,9 +1632,10 @@ app.whenReady().then(() => {
 
   createWindow();
 
-  // Squirrel holds a file lock briefly on the first run after installation.
-  if (app.isPackaged && process.platform === 'win32' && isUpdateFeedConfigured && !process.argv.includes('--squirrel-firstrun')) {
+  // Give the installed app a moment to finish opening before checking the update feed.
+  if (app.isPackaged && process.platform === 'win32' && isUpdateFeedConfigured) {
     setTimeout(checkForAppUpdates, 10_000);
+    setInterval(checkForAppUpdates, 60 * 60 * 1000);
   }
 
   app.on('activate', () => {

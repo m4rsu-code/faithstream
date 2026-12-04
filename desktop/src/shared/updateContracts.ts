@@ -11,4 +11,5 @@ export type UpdateStatus =
 export type UpdateStatusEvent = {
   status: UpdateStatus;
   message?: string;
+  progress?: number;
 };

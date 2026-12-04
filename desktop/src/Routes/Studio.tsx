@@ -104,7 +104,9 @@ type PresentationDesign = {
   shapes?: PresentationShape[];
   countdown?: CountdownSettings;
 };
-type StudioSlide = Slide & { design?: PresentationDesign; presentationSlideId?: number };
+type QuickTextOverride = { texts: Record<string, string> } | { target: 'main' | 'extra' | 'plain'; extraBoxId?: number; text: string };
+type QuickEditableTextBlock = { id: string; label: string; text: string };
+type StudioSlide = Slide & { design?: PresentationDesign; presentationSlideId?: number; quickTextOverride?: QuickTextOverride };
 
 type Scene = {
   id: number;
@@ -307,13 +309,46 @@ const markStartupResourceReady = (resource: 'studio-media' | 'studio-music') => 
 
 const channelGain = (db: number) => db <= -60 ? 0 : 10 ** (db / 20);
 
+const quickTextOverrideValues = (override?: QuickTextOverride) => {
+  if (!override) return {};
+  if ('texts' in override) return override.texts;
+  const id = override.target === 'extra' ? `extra:${override.extraBoxId}` : override.target;
+  return { [id]: override.text };
+};
+
+const textBoxWithEditedText = (box: PresentationTextBox, text: string): PresentationTextBox => {
+  if (!box.importedRuns?.length) return { ...box, text };
+  const characters = Array.from(text);
+  const weights = box.importedRuns.map((run) => Array.from(run.text).length);
+  const totalWeight = weights.reduce((sum, value) => sum + value, 0);
+  let offset = 0;
+  const importedRuns = box.importedRuns.map((run, index) => {
+    const end = index === box.importedRuns!.length - 1
+      ? characters.length
+      : offset + (totalWeight ? Math.round(characters.length * weights[index] / totalWeight) : index === 0 ? characters.length : 0);
+    const next = { ...run, text: characters.slice(offset, end).join('') };
+    offset = end;
+    return next;
+  });
+  return { ...box, text, importedRuns };
+};
+
 const syncPresentationSlides = (scene: Scene, presentation: SavedPresentation): Scene => {
   const slides = presentation.slides.map((savedSlide, index): StudioSlide => {
-    const text = [savedSlide.box?.text, ...(savedSlide.extraBoxes ?? []).map((item) => item.box.text)].filter((value): value is string => !!value?.trim()).join('\n');
+    const quickTextOverride = scene.slides.find((item) => item.presentationSlideId === savedSlide.id)?.quickTextOverride;
+    const overrides = quickTextOverrideValues(quickTextOverride);
+    const box = savedSlide.box && Object.hasOwn(overrides, 'main') ? textBoxWithEditedText(savedSlide.box, overrides.main) : savedSlide.box;
+    const extraBoxes = savedSlide.extraBoxes?.map((item) => Object.hasOwn(overrides, `extra:${item.id}`)
+      ? { ...item, box: textBoxWithEditedText(item.box, overrides[`extra:${item.id}`]) }
+      : item);
+    const text = Object.hasOwn(overrides, 'plain')
+      ? overrides.plain
+      : [box?.text, ...(extraBoxes ?? []).map((item) => item.box.text)].filter((value): value is string => !!value?.trim()).join('\n');
     return {
       presentationSlideId: savedSlide.id,
+      ...(quickTextOverride ? { quickTextOverride } : {}),
       title: savedSlide.title || `Slide ${index + 1}`,
-      text: text || savedSlide.title || '',
+      text: text ?? savedSlide.title ?? '',
       bg: savedSlide.bg ?? 'from-slate-600 to-slate-950',
       canvasAspect: savedSlide.canvasAspect,
       bgImage: savedSlide.bgImage,
@@ -324,9 +359,9 @@ const syncPresentationSlides = (scene: Scene, presentation: SavedPresentation): 
       bgAssetId: savedSlide.bgAssetId,
       dim: savedSlide.dim,
       backgroundOpacity: savedSlide.backgroundOpacity,
-      textColor: savedSlide.box?.color,
+      textColor: box?.color,
       countdown: savedSlide.countdown,
-      design: { box: savedSlide.box, extraBoxes: savedSlide.extraBoxes, pictures: savedSlide.pictures, shapes: savedSlide.shapes, countdown: savedSlide.countdown },
+      design: { box, extraBoxes, pictures: savedSlide.pictures, shapes: savedSlide.shapes, countdown: savedSlide.countdown },
     };
   });
   return {
@@ -335,6 +370,38 @@ const syncPresentationSlides = (scene: Scene, presentation: SavedPresentation): 
     name: presentation.name || scene.name,
     desc: `${slides.length} presentation ${slides.length === 1 ? 'slide' : 'slides'}`,
     slides,
+  };
+};
+
+const quickEditableTextBlocksForSlide = (slide: StudioSlide): QuickEditableTextBlock[] => {
+  const blocks: QuickEditableTextBlock[] = [];
+  if (slide.design?.box) blocks.push({ id: 'main', label: 'Primary text', text: slide.design.box.text });
+  for (const [index, item] of (slide.design?.extraBoxes ?? []).entries()) {
+    blocks.push({ id: `extra:${item.id}`, label: `Additional text ${index + 1}`, text: item.box.text });
+  }
+  if (!blocks.length) {
+    const text = slide.quickTextOverride ? quickTextOverrideValues(slide.quickTextOverride).plain : undefined;
+    blocks.push({ id: 'plain', label: 'Slide text', text: text ?? slide.text ?? slide.title ?? '' });
+  }
+  return blocks;
+};
+
+const replaceQuickEditableSlideTexts = (slide: StudioSlide, updates: { id: string; text: string }[]): StudioSlide => {
+  const overrides = { ...quickTextOverrideValues(slide.quickTextOverride) };
+  for (const update of updates) overrides[update.id] = update.text;
+  const box = slide.design?.box && Object.hasOwn(overrides, 'main')
+    ? textBoxWithEditedText(slide.design.box, overrides.main)
+    : slide.design?.box;
+  const extraBoxes = slide.design?.extraBoxes?.map((item) => Object.hasOwn(overrides, `extra:${item.id}`)
+    ? { ...item, box: textBoxWithEditedText(item.box, overrides[`extra:${item.id}`]) }
+    : item);
+  const plainText = Object.hasOwn(overrides, 'plain') ? overrides.plain : undefined;
+  const text = plainText ?? ([box?.text, ...(extraBoxes ?? []).map((item) => item.box.text)].filter((value): value is string => !!value?.trim()).join('\n') || slide.text);
+  return {
+    ...slide,
+    text,
+    quickTextOverride: { texts: overrides },
+    design: slide.design ? { ...slide.design, box, extraBoxes } : slide.design,
   };
 };
 
@@ -1875,7 +1942,7 @@ export default function Studio() {
   const streamAnimationStartedAt = useRef(performance.now());
   const streamFrameBusy = useRef(false);
   const previewSetupCanvasRef = useRef<HTMLDivElement>(null);
-  const previewSetupDrag = useRef<{ id: number; mode: 'move' | 'resize'; startX: number; startY: number; layout: { x: number; y: number; width: number; height: number } } | null>(null);
+  const previewSetupDrag = useRef<{ id: number; mode: 'move' | 'resize-nw' | 'resize-ne' | 'resize-sw' | 'resize-se'; startX: number; startY: number; layout: { x: number; y: number; width: number; height: number } } | null>(null);
   const sourceFileRef = useRef<HTMLInputElement>(null);
   const musicFileRef = useRef<HTMLInputElement>(null);
   const musicElements = useRef(new Map<number, HTMLAudioElement>());
@@ -1926,6 +1993,13 @@ export default function Studio() {
   const streamRenderErrorNotified = useRef(false);
   const [audioMonitor, setAudioMonitor] = useState(false);
   const startingStreamRef = useRef(false);
+  useEffect(() => {
+    if (!goLiveSetupOpen || startingStream) return;
+    return registerModalEscape(() => {
+      setGoLiveSetupOpen(false);
+      setAudioMonitor(false);
+    });
+  }, [goLiveSetupOpen, startingStream]);
   const liveAudioContext = useRef<AudioContext | null>(null);
   const liveAudioProcessor = useRef<ScriptProcessorNode | null>(null);
   const liveAudioDestination = useRef<GainNode | null>(null);
@@ -2837,6 +2911,13 @@ export default function Studio() {
   };
 
   const scene = scenes.find((x) => x.id === sceneId) ?? emptyScene;
+  const saveExpandedSlideText = (targetSceneId: number, slideIndex: number, textBlocks: { id: string; text: string }[]) => {
+    const updateSceneText = (list: Scene[]) => list.map((item) => item.id === targetSceneId
+      ? { ...item, slides: item.slides.map((slide, index) => index === slideIndex ? replaceQuickEditableSlideTexts(slide, textBlocks) : slide) }
+      : item);
+    if (studioOutputTab === 'stream') setScenes(updateSceneText);
+    else setSlideshowScenes(updateSceneText);
+  };
   const selectedDesignScene = studioOutputTab === 'stream'
     ? scenes.find((item) => item.id === selected.sceneId)
     : slideshowScenes.find((item) => item.id === offlineSlide.sceneId);
@@ -3265,7 +3346,7 @@ export default function Studio() {
     return newSource;
   };
 
-  const beginProgramSourceDrag = (event: ReactPointerEvent, source: Source, mode: 'move' | 'resize') => {
+  const beginProgramSourceDrag = (event: ReactPointerEvent, source: Source, mode: 'move' | 'resize-nw' | 'resize-ne' | 'resize-sw' | 'resize-se') => {
     if (!previewSetupCanvasRef.current) return;
     event.preventDefault();
     event.stopPropagation();
@@ -3284,9 +3365,36 @@ export default function Studio() {
     const dx = ((event.clientX - drag.startX) / bounds.width) * 100;
     const dy = ((event.clientY - drag.startY) / bounds.height) * 100;
     const layout = drag.layout;
-    setPreviewSetupLayouts((current) => ({ ...current, [drag.id]: drag.mode === 'move'
-        ? { ...layout, x: Math.max(0, Math.min(100 - layout.width, layout.x + dx)), y: Math.max(0, Math.min(100 - layout.height, layout.y + dy)) }
-        : { ...layout, width: Math.max(8, Math.min(100 - layout.x, layout.width + dx)), height: Math.max(8, Math.min(100 - layout.y, layout.height + dy)) } }));
+    let nextLayout = layout;
+    if (drag.mode === 'move') {
+      nextLayout = {
+        ...layout,
+        x: Math.max(0, Math.min(100 - layout.width, layout.x + dx)),
+        y: Math.max(0, Math.min(100 - layout.height, layout.y + dy)),
+      };
+    } else {
+      const minSize = 8;
+      const right = layout.x + layout.width;
+      const bottom = layout.y + layout.height;
+      if (drag.mode === 'resize-nw') {
+        const x = Math.max(0, Math.min(right - minSize, layout.x + dx));
+        const y = Math.max(0, Math.min(bottom - minSize, layout.y + dy));
+        nextLayout = { ...layout, x, y, width: right - x, height: bottom - y };
+      } else if (drag.mode === 'resize-ne') {
+        const rightNext = Math.max(layout.x + minSize, Math.min(100, right + dx));
+        const y = Math.max(0, Math.min(bottom - minSize, layout.y + dy));
+        nextLayout = { ...layout, y, width: rightNext - layout.x, height: bottom - y };
+      } else if (drag.mode === 'resize-sw') {
+        const x = Math.max(0, Math.min(right - minSize, layout.x + dx));
+        const bottomNext = Math.max(layout.y + minSize, Math.min(100, bottom + dy));
+        nextLayout = { ...layout, x, width: right - x, height: bottomNext - layout.y };
+      } else {
+        const rightNext = Math.max(layout.x + minSize, Math.min(100, right + dx));
+        const bottomNext = Math.max(layout.y + minSize, Math.min(100, bottom + dy));
+        nextLayout = { ...layout, width: rightNext - layout.x, height: bottomNext - layout.y };
+      }
+    }
+    setPreviewSetupLayouts((current) => ({ ...current, [drag.id]: nextLayout }));
   };
 
   const updateProgramLayout = (id: number, patch: Partial<NonNullable<Source['layout']>>) => {
@@ -4338,7 +4446,12 @@ export default function Studio() {
                  className={`absolute cursor-move touch-none ${selectedLayer ? 'outline-2 outline-solid outline-sky-400' : 'hover:outline-1 hover:outline-solid hover:outline-white/60'}`}
                 style={{ left: `${layout.x}%`, top: `${layout.y}%`, width: `${layout.width}%`, height: `${layout.height}%`, zIndex }}>
                 <SourcePreview source={source} media={source.mediaAssetId ? mediaUrls[source.mediaAssetId] : undefined} slide={previewSlide} bg={previewSetupSlide.bg} showLabel={false} rounded={false} />
-                {selectedLayer && <button type="button" aria-label={`Resize ${source.name}`} title="Drag to resize" onPointerDown={(event) => beginProgramSourceDrag(event, source, 'resize')} className="absolute -bottom-1.5 -right-1.5 z-30 h-3.5 w-3.5 cursor-nwse-resize rounded-sm border border-white bg-sky-500 shadow" />}
+                {selectedLayer && <>
+                  <button type="button" aria-label={`Resize ${source.name} from top left`} title="Drag top-left corner to resize" onPointerDown={(event) => beginProgramSourceDrag(event, source, 'resize-nw')} className="absolute -left-1.5 -top-1.5 z-30 h-3.5 w-3.5 cursor-nwse-resize rounded-sm border border-white bg-sky-500 shadow" />
+                  <button type="button" aria-label={`Resize ${source.name} from top right`} title="Drag top-right corner to resize" onPointerDown={(event) => beginProgramSourceDrag(event, source, 'resize-ne')} className="absolute -right-1.5 -top-1.5 z-30 h-3.5 w-3.5 cursor-nesw-resize rounded-sm border border-white bg-sky-500 shadow" />
+                  <button type="button" aria-label={`Resize ${source.name} from bottom left`} title="Drag bottom-left corner to resize" onPointerDown={(event) => beginProgramSourceDrag(event, source, 'resize-sw')} className="absolute -bottom-1.5 -left-1.5 z-30 h-3.5 w-3.5 cursor-nesw-resize rounded-sm border border-white bg-sky-500 shadow" />
+                  <button type="button" aria-label={`Resize ${source.name} from bottom right`} title="Drag bottom-right corner to resize" onPointerDown={(event) => beginProgramSourceDrag(event, source, 'resize-se')} className="absolute -bottom-1.5 -right-1.5 z-30 h-3.5 w-3.5 cursor-nwse-resize rounded-sm border border-white bg-sky-500 shadow" />
+                </>}
               </div>;
             })}
           </div>
@@ -4827,7 +4940,7 @@ export default function Studio() {
         </div>, document.body)
       )}
       {goLiveSetupOpen && createPortal(
-         <div className="fixed inset-0 z-200 flex items-center justify-center overflow-y-auto bg-black/80 p-4 backdrop-blur-sm" onMouseDown={(event) => { if (!startingStream && event.target === event.currentTarget) setGoLiveSetupOpen(false); }}>
+         <div className="fixed inset-0 z-200 flex items-center justify-center overflow-y-auto bg-black/80 p-4 backdrop-blur-sm" onMouseDown={(event) => { if (!startingStream && event.target === event.currentTarget) { setGoLiveSetupOpen(false); setAudioMonitor(false); } }}>
           <section role="dialog" aria-modal="true" aria-labelledby="go-live-setup-title" className="my-auto w-full max-w-5xl rounded-2xl border border-white/10 bg-[#101d2a] p-5 shadow-2xl">
             <div className="flex items-start justify-between gap-4">
               <div>
@@ -5110,6 +5223,8 @@ export default function Studio() {
             key: `${slidesScene.id}-${slide.presentationSlideId ?? index}`,
             title: slide.title?.trim() || `Slide ${index + 1}`,
             thumbnail: <div className="absolute inset-0" style={{ containerType: 'inline-size' }}><StudioSlideThumbnail bg={slidesScene.bg} slide={slide} mediaUrls={mediaUrls} scale={8} minRem={0.5} /></div>,
+            textBlocks: quickEditableTextBlocksForSlide(slide),
+            onSaveText: (textBlocks) => saveExpandedSlideText(slidesScene.id, index, textBlocks),
             active: index === activeIndex,
             onAir: studioOutputTab === 'stream' && onAir.sceneId === slidesScene.id && index === onAir.slideIdx,
             preview: studioOutputTab === 'stream' && preview.sceneId === slidesScene.id && index === preview.slideIdx,

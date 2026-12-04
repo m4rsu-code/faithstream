@@ -29,7 +29,6 @@ export default defineConfig(({ mode }) => {
 
   return {
     define: {
-      __FAITHSTREAM_UPDATE_FEED_URL__: JSON.stringify(env.FAITHSTREAM_UPDATE_FEED_URL ?? ''),
       __FAITHSTREAM_API_URL__: JSON.stringify(resolveApiUrl(
         env.VITE_FAITHSTREAM_API_URL ?? DEFAULT_API_URL,
         env.VITE_FAITHSTREAM_ALLOW_LAN_HTTP?.trim().toLowerCase() === 'true',

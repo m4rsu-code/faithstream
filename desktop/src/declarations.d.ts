@@ -1,5 +1,4 @@
 /// <reference types="@electron-forge/plugin-vite/forge-vite-env" />
-declare const __FAITHSTREAM_UPDATE_FEED_URL__: string;
 declare const __FAITHSTREAM_API_URL__: string;
 interface Window {
   faithstreamWindow?: {
@@ -71,6 +70,7 @@ interface Window {
     onRecordingStatus: (callback: (event: import('./shared/streamContracts').RecordingStatusEvent) => void) => () => void;
     onStreamStatus: (callback: (event: import('./shared/streamContracts').StreamStatusEvent) => void) => () => void;
     checkForAppUpdates: () => Promise<boolean>;
+    downloadAppUpdate: () => Promise<boolean>;
     installAppUpdate: () => Promise<boolean>;
     getAppUpdateStatus: () => Promise<import('./shared/updateContracts').UpdateStatusEvent>;
     onAppUpdateStatus: (callback: (event: import('./shared/updateContracts').UpdateStatusEvent) => void) => () => void;
