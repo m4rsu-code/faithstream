@@ -354,15 +354,6 @@ const SongScriptureDesignPanel = memo(function SongScriptureDesignPanel({
     observer.observe(rail);
     return () => observer.disconnect();
   }, [syncThumbnailWindow]);
-  // Keep the selected slide in view without mounting a button for every slide.
-  useEffect(() => {
-    const rail = thumbnailRail.current;
-    if (!rail) return;
-    if (index < thumbnailWindow.start || index >= thumbnailWindow.end) {
-      rail.scrollTop = index * DESIGN_THUMBNAIL_ROW_HEIGHT;
-      syncThumbnailWindow();
-    }
-  }, [index, thumbnailWindow, syncThumbnailWindow]);
   const current = layouts[Math.min(index, Math.max(0, layouts.length - 1))];
   const [textDraft, setTextDraft] = useState(decodeSlideText(current?.text ?? ''));
   // Do not reset the editor draft on content updates while typing; reload it only when changing slides.
@@ -370,12 +361,24 @@ const SongScriptureDesignPanel = memo(function SongScriptureDesignPanel({
   const [textRange, setTextRange] = useState<{ start: number; end: number } | null>(null);
   const goToSlide = useCallback((nextIndex: number) => {
     const next = Math.max(0, Math.min(layouts.length - 1, nextIndex));
+    // Only reveal a slide when navigation changes the selection. Scrolling the
+    // rail itself must never pull it back to the currently selected thumbnail.
+    const rail = thumbnailRail.current;
+    if (rail) {
+      const rowTop = next * DESIGN_THUMBNAIL_ROW_HEIGHT;
+      const rowBottom = rowTop + DESIGN_THUMBNAIL_ROW_HEIGHT;
+      if (rowTop < rail.scrollTop) rail.scrollTop = rowTop;
+      else if (rowBottom > rail.scrollTop + rail.clientHeight) {
+        rail.scrollTop = rowBottom - rail.clientHeight;
+      }
+      syncThumbnailWindow();
+    }
     // Update the active slide and its editor text in one event, avoiding a stale-frame
     // render followed by an effect-driven second render on every navigation click.
     setIndex(next);
     setTextDraft(decodeSlideText(layouts[next]?.text ?? ''));
     setTextRange(null);
-  }, [layouts]);
+  }, [layouts, syncThumbnailWindow]);
   useEffect(() => { setTextDraft(decodeSlideText(current?.text ?? '')); setTextRange(null); }, [index]);
   const lineEditable = current?.kind === 'lyrics';
   const slideLineAligns = current?.kind === 'lyrics' ? current.box.lineAligns : undefined;
