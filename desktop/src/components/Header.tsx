@@ -73,7 +73,9 @@ type AppNotification = { id: string; title: string; message: string; createdAt: 
 const readNotifications = (): AppNotification[] => {
   try {
     const saved = JSON.parse(localStorage.getItem(NOTIFICATIONS_KEY) ?? '[]') as AppNotification[];
-    return Array.isArray(saved) ? saved.slice(0, 30) : [];
+    return Array.isArray(saved)
+      ? saved.filter((notification) => !notification.id?.startsWith('studio-update-checking-') && !notification.id?.startsWith('studio-update-not-available-')).slice(0, 30)
+      : [];
   } catch { return []; }
 };
 const readStudioSession = (): StudioSession => {
@@ -99,7 +101,7 @@ const Header: React.FC<HeaderProps> = ({
   const [notifications, setNotifications] = useState<AppNotification[]>(readNotifications);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [updateStatus, setUpdateStatus] = useState<UpdateStatusEvent>({ status: 'idle' });
-  const lastNotifiedUpdateStatus = useRef<UpdateStatusEvent['status']>('idle');
+  const updateCheckRequestedByUser = useRef(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const notificationPanelRef = useRef<HTMLDivElement>(null);
   const profileMenuRef = useRef<HTMLDivElement>(null);
@@ -131,12 +133,11 @@ const Header: React.FC<HeaderProps> = ({
   }, []);
 
   useEffect(() => {
-    if (lastNotifiedUpdateStatus.current === updateStatus.status) return;
+    // The main process keeps the last updater status across sign-out/sign-in.
+    // Only add a notification when this mounted header initiated a manual check.
+    if (!updateCheckRequestedByUser.current || updateStatus.status === 'checking' || updateStatus.status === 'downloading') return;
     const notices: Partial<Record<UpdateStatusEvent['status'], { title: string; message: string; kind: 'info' | 'error' }>> = {
-      checking: { title: 'Checking for updates', message: 'FaithStream Studio is checking GitHub for a newer release.', kind: 'info' },
       available: { title: 'FaithStream Studio update available', message: 'A new update is ready. Click Download update beside the logo.', kind: 'info' },
-      downloading: { title: 'Downloading FaithStream Studio update', message: 'The update is downloading. You can continue using Studio.', kind: 'info' },
-      downloaded: { title: 'Update ready to install', message: 'Restart FaithStream Studio to finish installing the update.', kind: 'info' },
       'not-available': { title: 'FaithStream Studio is up to date', message: 'No newer published release was found.', kind: 'info' },
       error: { title: 'FaithStream Studio update failed', message: updateStatus.message || 'The update could not be completed. Click to retry.', kind: 'error' },
     };
@@ -149,7 +150,7 @@ const Header: React.FC<HeaderProps> = ({
       read: false,
       kind: notice.kind,
     } }));
-    lastNotifiedUpdateStatus.current = updateStatus.status;
+    updateCheckRequestedByUser.current = false;
   }, [updateStatus.status, updateStatus.message]);
 
   const updateButtonLabel = updateStatus.status === 'available'
@@ -177,10 +178,12 @@ const Header: React.FC<HeaderProps> = ({
         const started = await updater.installAppUpdate();
         if (!started) setUpdateStatus(await updater.getAppUpdateStatus());
       } else {
+        updateCheckRequestedByUser.current = true;
         const started = await updater.checkForAppUpdates();
         const latest = await updater.getAppUpdateStatus();
         setUpdateStatus(latest);
         if (!started && latest.status === 'not-configured') {
+          updateCheckRequestedByUser.current = false;
           window.dispatchEvent(new CustomEvent('faithstream:notification', { detail: {
             id: `studio-update-not-configured-${Date.now()}`,
             title: 'Desktop updates are not configured',

@@ -12,7 +12,7 @@
 
 The updater checks the public GitHub Releases for `m4rsu-code/faithstream`. No update URL or GitHub token is embedded in the app. `npm run make` creates the setup installer, its blockmap, and `latest.yml` in `out/installer`.
 
-For each update, increase `version` in `package.json`, run `npm run make`, then create a **published release** (not a draft or prerelease) and attach the three generated files: the versioned setup `.exe`, its `.exe.blockmap`, and `latest.yml`. The app checks GitHub when it starts and once per hour. If an update exists, **Download update** appears; clicking it starts the download, then **Restart to update** installs it.
+For each update, increase `version` in `package.json`, run `npm run make`, then create a **published release** (not a draft or prerelease) and attach the three generated files: the versioned setup `.exe`, its `.exe.blockmap`, and `latest.yml`. Users check GitHub manually with **Check for updates** in the header. The app only adds an update result to the notification bell after that button is clicked. If an update exists, **Download update** appears; clicking it starts the download, then **Restart to update** installs it.
 
 Keep the generated filenames unchanged when attaching the files. The updater's GitHub provider normalizes spaces in asset URLs, so the installer builder now uses the hyphenated `FaithStream-Studio-Setup-<version>.exe` name and matching blockmap.
 
